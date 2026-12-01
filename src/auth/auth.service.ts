@@ -1,86 +1,87 @@
-import { ConflictException, Injectable } from '@nestjs/common';
-import { CreateAuthDto, loginDto } from './dto/create-auth.dto.js';
-import { UpdateAuthDto } from './dto/update-auth.dto.js';
+import {
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
-import { User } from '../users/schemas/user.schema.js';
-import bcrypt from "bcrypt"
-import { generateToken } from '../utils/token.js';
 import { JwtService } from '@nestjs/jwt';
+import bcrypt from 'bcrypt';
+import { Model } from 'mongoose';
+import { isDuplicateKeyError } from '../common/filters/mongo-exception.filter.js';
+import { Role } from '../common/enums/role.enum.js';
+import { User, UserDocument } from '../users/schemas/user.schema.js';
+import { CreateAuthDto, LoginDto } from './dto/create-auth.dto.js';
 
-
-const DUMMY_HASH = bcrypt.hashSync("not-a-real-password", 10)
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 
 @Injectable()
 export class AuthService {
-
   constructor(
-    @InjectModel(User.name) private userModel: Model<User>,
-    private readonly jwtService: JwtService
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    private readonly jwtService: JwtService,
   ) {}
 
-
-
-  findOne(args: any) {
-    return this.userModel.findOne(args);
-  }
-
   async signup(createAuthDto: CreateAuthDto) {
-
-    const exists = await this.findOne({ email: createAuthDto.email.toLowerCase() });
-    if(exists){
-      throw new ConflictException("This email is already registered")
+    const email = createAuthDto.email.toLowerCase().trim();
+    const exists = await this.userModel.exists({ email });
+    if (exists) {
+      throw new ConflictException('This email is already registered');
     }
 
-    const hashed = await bcrypt.hash(createAuthDto.password, 10)
+    const hashedPassword = await bcrypt.hash(createAuthDto.password, 10);
 
     try {
-      await this.userModel.create({
-        fullName: createAuthDto.fullName,
-        email: createAuthDto.email,
-        password: hashed,
-        age: createAuthDto.age,
-        gender: createAuthDto.gender as any,
+      const user = await this.userModel.create({
+        fullName: createAuthDto.fullName.trim(),
+        email,
+        password: hashedPassword,
+        role: Role.Customer,
       });
+
       return {
         message: 'Registered successfully',
-        email: createAuthDto.email,
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: user.role,
+        },
       };
-    } catch (error: any) {
-      if (error?.code === 11000) {
+    } catch (error: unknown) {
+      if (isDuplicateKeyError(error)) {
         throw new ConflictException('Email already registered');
       }
       throw error;
     }
   }
 
-  async login(dto: loginDto){
+  async login(dto: LoginDto) {
     const user = await this.userModel
-      .findOne({ email: dto.email.toLowerCase() })
-      .select("+password")
+      .findOne({ email: dto.email.toLowerCase().trim() })
+      .select('+password');
 
+    const hashed = user?.password ?? DUMMY_HASH;
+    const isValid = await bcrypt.compare(dto.password, hashed);
 
-    const hashed = user?.password ?? DUMMY_HASH
-    const checked = await bcrypt.compare(dto.password, hashed)
-
-    if(!user || !checked){
-      throw new Error("Email or password doesn't match")
+    if (!user || !isValid) {
+      throw new UnauthorizedException('Invalid email or password');
     }
 
-    const token = await this.jwtService.signAsync({ sub: user.id })
+    const token = await this.jwtService.signAsync({
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+    });
 
     return {
-      message: "Logged in successfully",
-      token: token
-    }
-  }
-
-
-  async getUsers(){
-    const users = await this.userModel.find()
-
-    return {
-      users: users
-    }
+      message: 'Logged in successfully',
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+      },
+    };
   }
 }

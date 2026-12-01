@@ -1,32 +1,29 @@
-import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/common';
-import { AuthService } from './auth.service.js';
-import { AuthController } from './auth.controller.js';
-import { MongooseModule } from '@nestjs/mongoose';
-import { User, userSchmema } from '../users/schemas/user.schema.js';
-import { JwtModule, JwtService } from '@nestjs/jwt';
+import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
-import { Authentication } from '../middleware/auth.middleware.js';
+import { JwtModule } from '@nestjs/jwt';
+import type { StringValue } from 'ms';
+import { MongooseModule } from '@nestjs/mongoose';
+import { User, UserSchema } from '../users/schemas/user.schema.js';
+import { AuthController } from './auth.controller.js';
+import { AuthGuard } from './auth.guard.js';
+import { AuthService } from './auth.service.js';
+import { RolesGuard } from './roles.guard.js';
 
 @Module({
-  imports: [MongooseModule.forFeature([{ name: User.name, schema: userSchmema }]),
-  JwtModule.registerAsync({
-    inject: [ConfigService],
-    useFactory: (config: ConfigService) => ({
-      secret: config.getOrThrow<string>('JWT_SECRET'),
-      signOptions: { expiresIn: "1h" }
+  imports: [
+    MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: config.getOrThrow<string>('JWT_SECRET'),
+        signOptions: {
+          expiresIn: (config.get<string>('JWT_EXPIRES_IN') ?? '1h') as StringValue,
+        },
+      }),
     }),
-  }),
-],
-  controllers: [AuthController],
-  providers: [AuthService,
-    JwtService,
   ],
+  controllers: [AuthController],
+  providers: [AuthService, AuthGuard, RolesGuard],
+  exports: [JwtModule, AuthGuard, RolesGuard],
 })
-export class AuthModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-      consumer
-        .apply(Authentication)
-        .forRoutes({ path: "/auth/{*demo}" , method: RequestMethod.ALL })
-  }
-}
+export class AuthModule {}

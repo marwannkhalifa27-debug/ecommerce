@@ -1,132 +1,102 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Ecommerce API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Production-ready RESTful Ecommerce API built with **NestJS**, **MongoDB (Mongoose)**, **JWT authentication & RBAC**, **Stripe payments**, **AWS S3 image uploads**, and **Swagger OpenAPI documentation**.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Features
 
-## Description
+- **Authentication & RBAC**: JWT bearer authentication (`AuthGuard`), role-based authorization (`RolesGuard`: `customer` / `admin`), `@Public()` opt-out, bcrypt password hashing, and auth route rate limiting (`@nestjs/throttler`).
+- **Users**: Self profile (`GET /users/me`, `PATCH /users/me`) and admin user management (`GET /users`, `GET /users/:id`, `PATCH /users/:id/role`).
+- **Catalog**:
+  - **Categories**: Public read by ID or slug, admin CRUD.
+  - **Products**: Integer-cent pricing, pagination, filtering (`category`, `minPrice`, `maxPrice`, `inStock`, `isActive`), text search, sorting, soft-delete (`isActive: false`), and S3 multi-image uploads.
+- **Shopping Cart**: One cart per user with live stock & `isActive` validation on every change, subtotal calculation, item add/update/remove, and clear.
+- **Orders & Checkout**:
+  - Snapshots item name and unit price at purchase time.
+  - Atomic conditional stock decrement (`stock >= qty`) with automatic rollback on failure to prevent overselling without requiring a MongoDB replica set.
+  - Customer order history & pending order cancellation (with stock and coupon restoration).
+  - Admin order listing and validated status transitions (`pending -> paid -> shipped -> delivered` / `cancelled`).
+- **Coupons**: Percentage and fixed-amount discount codes with minimum order, expiration, and atomic usage limits.
+- **Reviews & Ratings**: One review per user per product, automatic `averageRating` and `reviewCount` aggregation on products.
+- **Payments**: Stripe test-mode `PaymentIntent` creation and signature-verified webhook (`POST /api/v1/payments/webhook`).
+- **Production Polish**: Helmet security headers, CORS, global Mongoose validation/cast exception filter, Swagger UI, seed script, and Vitest unit + E2E tests.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Getting Started
 
-## Project setup
+### 1. Install dependencies
 
 ```bash
-$ npm install
+npm install
 ```
 
-## Compile and run the project
+### 2. Configure environment
+
+Copy `.env.example` to `.env` and fill in your values:
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+cp .env.example .env
 ```
 
-## Run tests
+Required variables:
+- `PORT` (default `3000`)
+- `MONGO_URI` (e.g. `mongodb://localhost:27017/ecommerce`)
+- `JWT_SECRET`
+
+Optional variables:
+- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (for Stripe payments & webhook)
+- `AWS_REGION`, `AWS_S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_PUBLIC_URL` (for S3 product image uploads)
+- `ADMIN_EMAIL`, `ADMIN_PASSWORD` (for `npm run seed`)
+
+### 3. Seed sample data
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm run seed
 ```
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+### 4. Run the server
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+# Development
+npm run start:dev
+
+# Production
+npm run build
+npm run start:prod
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+- API base URL: `http://localhost:3000/api/v1`
+- Swagger UI: `http://localhost:3000/api/docs`
 
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+## Testing & Linting
 
 ```bash
-$ npx @nestjs/observe link
+# Unit tests
+npm test
+
+# End-to-end tests (uses mongodb-memory-server, no external DB required)
+npm run test:e2e
+
+# Lint & Build
+npm run lint
+npm run build
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+## API Overview
 
-Or do it by hand:
-
-```bash
-$ npm install @nestjs/observe
-```
-
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+| Module | Endpoints | Access |
+| --- | --- | --- |
+| Auth | `POST /auth/signup`, `POST /auth/login` | Public |
+| Users | `GET/PATCH /users/me` | Authenticated |
+| Users (Admin) | `GET /users`, `GET /users/:id`, `PATCH /users/:id/role` | Admin |
+| Categories | `GET /categories`, `GET /categories/:idOrSlug` | Public |
+| Categories (Admin) | `POST/PATCH/DELETE /categories` | Admin |
+| Products | `GET /products`, `GET /products/:idOrSlug` | Public |
+| Products (Admin) | `POST/PATCH/DELETE /products`, `POST /products/:id/images` | Admin |
+| Cart | `GET /cart`, `POST /cart/items`, `PATCH/DELETE /cart/items/:productId`, `DELETE /cart` | Authenticated |
+| Orders | `POST /orders/checkout`, `GET /orders/my`, `GET /orders/:id`, `PATCH /orders/:id/cancel` | Authenticated |
+| Orders (Admin) | `GET /orders`, `PATCH /orders/:id/status` | Admin |
+| Coupons | `POST /coupons/validate` | Authenticated |
+| Coupons (Admin) | `GET/POST/PATCH/DELETE /coupons` | Admin |
+| Reviews | `GET /products/:productId/reviews` | Public |
+| Reviews (Auth) | `POST /products/:productId/reviews`, `PATCH/DELETE /reviews/:id` | Authenticated / Owner / Admin |
+| Payments | `POST /payments/create-intent` | Authenticated |
+| Payments Webhook | `POST /payments/webhook` | Public (Stripe signature) |
