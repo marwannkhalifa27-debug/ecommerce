@@ -106,7 +106,9 @@ export class ReviewsService {
       throw new NotFoundException('Review not found');
     }
     if (role !== Role.Admin && review.user.toString() !== userId) {
-      throw new ForbiddenException('You do not have permission to delete this review');
+      throw new ForbiddenException(
+        'You do not have permission to delete this review',
+      );
     }
 
     const productId = review.product.toString();

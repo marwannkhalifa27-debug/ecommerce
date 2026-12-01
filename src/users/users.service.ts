@@ -73,7 +73,11 @@ export class UsersService {
 
   async updateRole(id: string, dto: UpdateUserRoleDto) {
     const user = await this.userModel
-      .findByIdAndUpdate(id, { role: dto.role }, { returnDocument: 'after' })
+      .findByIdAndUpdate(
+        id,
+        { role: dto.role },
+        { returnDocument: 'after' },
+      )
       .lean();
     if (!user) {
       throw new NotFoundException('User not found');

@@ -48,4 +48,3 @@ export type ProductDocument = HydratedDocument<Product>;
 export const ProductSchema = SchemaFactory.createForClass(Product);
 
 ProductSchema.index({ price: 1 });
-ProductSchema.index({ name: 'text', description: 'text' });

@@ -3,9 +3,12 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { Model, Types } from 'mongoose';
 import { Cart, CartDocument } from '../cart/schemas/cart.schema.js';
 import { PaginatedResult } from '../common/dto/pagination-query.dto.js';
@@ -13,7 +16,10 @@ import { Role } from '../common/enums/role.enum.js';
 import { CouponsService } from '../coupons/coupons.service.js';
 import { Product, ProductDocument } from '../products/schemas/product.schema.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
-import { OrderQueryDto, UpdateOrderStatusDto } from './dto/update-order-status.dto.js';
+import {
+  OrderQueryDto,
+  UpdateOrderStatusDto,
+} from './dto/update-order-status.dto.js';
 import { Order, OrderDocument, OrderStatus } from './schemas/order.schema.js';
 
 const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
@@ -26,12 +32,15 @@ const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     @InjectModel(Order.name) private readonly orderModel: Model<OrderDocument>,
     @InjectModel(Cart.name) private readonly cartModel: Model<CartDocument>,
     @InjectModel(Product.name)
     private readonly productModel: Model<ProductDocument>,
     private readonly couponsService: CouponsService,
+    private readonly configService: ConfigService,
   ) {}
 
   async checkout(userId: string, dto: CheckoutDto) {
@@ -91,7 +100,11 @@ export class OrdersService {
       normalizedCouponCode = validated.coupon.code;
     }
 
-    const decremented: Array<{ productId: Types.ObjectId; quantity: number }> = [];
+    const decremented: Array<{ productId: Types.ObjectId; quantity: number }> =
+      [];
+    let couponConsumed = false;
+    let order: OrderDocument;
+
     try {
       for (const item of orderItems) {
         const updated = await this.productModel.findOneAndUpdate(
@@ -114,10 +127,11 @@ export class OrdersService {
 
       if (normalizedCouponCode) {
         await this.couponsService.consumeCoupon(normalizedCouponCode);
+        couponConsumed = true;
       }
 
       const total = Math.max(0, subtotal - discount);
-      const order = await this.orderModel.create({
+      order = await this.orderModel.create({
         user: userObjectId,
         items: orderItems,
         status: OrderStatus.Pending,
@@ -127,17 +141,26 @@ export class OrdersService {
         couponCode: normalizedCouponCode,
         shippingAddress: dto.shippingAddress,
       });
+    } catch (error) {
+      await this.restoreStock(decremented);
+      if (couponConsumed && normalizedCouponCode) {
+        await this.couponsService.releaseCoupon(normalizedCouponCode);
+      }
+      throw error;
+    }
 
+    try {
       await this.cartModel.updateOne(
         { user: userObjectId },
         { $set: { items: [] } },
       );
-
-      return order;
     } catch (error) {
-      await this.restoreStock(decremented);
-      throw error;
+      this.logger.warn(
+        `Order ${order.id} created, but failed to clear cart for user ${userId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
+
+    return order;
   }
 
   async findMyOrders(
@@ -214,7 +237,9 @@ export class OrdersService {
     }
 
     const ownerId =
-      typeof order.user === 'object' && order.user !== null && '_id' in order.user
+      typeof order.user === 'object' &&
+      order.user !== null &&
+      '_id' in order.user
         ? (order.user as { _id: Types.ObjectId })._id.toString()
         : String(order.user);
 
@@ -253,6 +278,11 @@ export class OrdersService {
     return order;
   }
 
+  /**
+   * Transitions order status for admin operations.
+   * Note: Cancelling a previously paid order restores product stock and coupon usage,
+   * but does not automatically issue a Stripe refund (handle refunds separately if needed).
+   */
   async updateStatus(orderId: string, dto: UpdateOrderStatusDto) {
     const order = await this.orderModel.findById(orderId);
     if (!order) {
@@ -294,8 +324,76 @@ export class OrdersService {
           status: OrderStatus.Paid,
           paidAt: new Date(),
         },
+        $unset: { lastPaymentError: '' },
       },
     );
+  }
+
+  async recordPaymentFailure(
+    paymentIntentId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.orderModel.updateOne(
+      {
+        paymentIntentId,
+        status: OrderStatus.Pending,
+      },
+      {
+        $set: { lastPaymentError: reason },
+      },
+    );
+  }
+
+  async cancelByPaymentIntent(paymentIntentId: string): Promise<void> {
+    const order = await this.orderModel.findOneAndUpdate(
+      {
+        paymentIntentId,
+        status: OrderStatus.Pending,
+      },
+      { $set: { status: OrderStatus.Cancelled } },
+      { returnDocument: 'after' },
+    );
+
+    if (order) {
+      await this.restoreOrderInventory(order);
+    }
+  }
+
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async cancelExpiredPendingOrders(): Promise<number> {
+    const ttlMinutes =
+      this.configService.get<number>('PENDING_ORDER_TTL_MINUTES') ?? 30;
+    const cutoff = new Date(Date.now() - ttlMinutes * 60_000);
+
+    const expired = await this.orderModel
+      .find({
+        status: OrderStatus.Pending,
+        createdAt: { $lte: cutoff },
+      })
+      .select('_id')
+      .lean();
+
+    let cancelledCount = 0;
+    for (const candidate of expired) {
+      const cancelled = await this.orderModel.findOneAndUpdate(
+        { _id: candidate._id, status: OrderStatus.Pending },
+        { $set: { status: OrderStatus.Cancelled } },
+        { returnDocument: 'after' },
+      );
+
+      if (cancelled) {
+        await this.restoreOrderInventory(cancelled);
+        cancelledCount += 1;
+      }
+    }
+
+    if (cancelledCount > 0) {
+      this.logger.log(
+        `Cancelled ${cancelledCount} expired pending order(s) older than ${ttlMinutes} minutes`,
+      );
+    }
+
+    return cancelledCount;
   }
 
   private async restoreOrderInventory(order: OrderDocument): Promise<void> {

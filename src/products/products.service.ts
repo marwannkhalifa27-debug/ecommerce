@@ -13,9 +13,15 @@ import {
 import { PaginatedResult } from '../common/dto/pagination-query.dto.js';
 import { isDuplicateKeyError } from '../common/filters/mongo-exception.filter.js';
 import { escapeRegex, slugify } from '../common/utils/slugify.js';
-import { StorageService, UploadedImageFile } from '../storage/storage.service.js';
+import {
+  StorageService,
+  UploadedImageFile,
+} from '../storage/storage.service.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
-import { ProductQueryDto } from './dto/product-query.dto.js';
+import {
+  AdminProductQueryDto,
+  ProductQueryDto,
+} from './dto/product-query.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { Product, ProductDocument } from './schemas/product.schema.js';
 
@@ -56,26 +62,133 @@ export class ProductsService {
     }
   }
 
-  async findAll(query: ProductQueryDto): Promise<PaginatedResult<Product>> {
-    const {
-      page,
-      limit,
-      category,
-      minPrice,
-      maxPrice,
-      inStock,
-      isActive,
-      search,
-      sort,
-    } = query;
+  async findAllPublic(
+    query: ProductQueryDto,
+  ): Promise<PaginatedResult<Product>> {
+    return this.executeQuery(query, true);
+  }
 
-    if (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice) {
+  async findAllAdmin(
+    query: AdminProductQueryDto,
+  ): Promise<PaginatedResult<Product>> {
+    return this.executeQuery(query, query.isActive);
+  }
+
+  async findOnePublic(idOrSlug: string) {
+    return this.findOneByIdOrSlug(idOrSlug, true);
+  }
+
+  async findOneAdmin(idOrSlug: string) {
+    return this.findOneByIdOrSlug(idOrSlug, undefined);
+  }
+
+  async update(id: string, dto: UpdateProductDto) {
+    if (dto.category) {
+      await this.ensureCategoryExists(dto.category);
+    }
+
+    const update: Record<string, unknown> = {};
+    if (dto.name !== undefined) {
+      update.name = dto.name.trim();
+      if (dto.slug === undefined) {
+        update.slug = slugify(dto.name);
+      }
+    }
+    if (dto.slug !== undefined) {
+      update.slug = slugify(dto.slug);
+    }
+    if (dto.description !== undefined) {
+      update.description = dto.description.trim();
+    }
+    if (dto.price !== undefined) {
+      update.price = dto.price;
+    }
+    if (dto.stock !== undefined) {
+      update.stock = dto.stock;
+    }
+    if (dto.images !== undefined) {
+      update.images = dto.images;
+    }
+    if (dto.isActive !== undefined) {
+      update.isActive = dto.isActive;
+    }
+    if (dto.category !== undefined) {
+      update.category = new Types.ObjectId(dto.category);
+    }
+
+    try {
+      const product = await this.productModel
+        .findByIdAndUpdate(id, update, { returnDocument: 'after' })
+        .populate('category', 'name slug')
+        .lean();
+      if (!product) {
+        throw new NotFoundException('Product not found');
+      }
+      return product;
+    } catch (error: unknown) {
+      if (isDuplicateKeyError(error)) {
+        throw new ConflictException('Product with this slug already exists');
+      }
+      throw error;
+    }
+  }
+
+  async softDelete(id: string) {
+    const product = await this.productModel
+      .findByIdAndUpdate(
+        id,
+        { isActive: false },
+        { returnDocument: 'after' },
+      )
+      .lean();
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+    return { message: 'Product deactivated successfully', product };
+  }
+
+  async uploadImages(id: string, files: UploadedImageFile[]) {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('At least one image file is required');
+    }
+
+    const product = await this.productModel.findById(id);
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const uploadedUrls = await Promise.all(
+      files.map((file) => this.storageService.uploadProductImage(id, file)),
+    );
+
+    product.images.push(...uploadedUrls);
+    await product.save();
+
+    return {
+      message: 'Images uploaded successfully',
+      images: product.images,
+    };
+  }
+
+  private async executeQuery(
+    query: ProductQueryDto,
+    isActiveFilter?: boolean,
+  ): Promise<PaginatedResult<Product>> {
+    const { page, limit, category, minPrice, maxPrice, inStock, search, sort } =
+      query;
+
+    if (
+      minPrice !== undefined &&
+      maxPrice !== undefined &&
+      minPrice > maxPrice
+    ) {
       throw new BadRequestException('minPrice cannot be greater than maxPrice');
     }
 
-    const filter: Record<string, unknown> = {
-      isActive: isActive ?? true,
-    };
+    const filter: Record<string, unknown> = {};
+    if (isActiveFilter !== undefined) {
+      filter.isActive = isActiveFilter;
+    }
 
     if (category) {
       if (Types.ObjectId.isValid(category)) {
@@ -136,10 +249,17 @@ export class ProductsService {
     };
   }
 
-  async findOne(idOrSlug: string) {
-    const filter = Types.ObjectId.isValid(idOrSlug)
+  private async findOneByIdOrSlug(
+    idOrSlug: string,
+    isActiveFilter?: boolean,
+  ) {
+    const filter: Record<string, unknown> = Types.ObjectId.isValid(idOrSlug)
       ? { _id: idOrSlug }
       : { slug: idOrSlug.toLowerCase() };
+
+    if (isActiveFilter !== undefined) {
+      filter.isActive = isActiveFilter;
+    }
 
     const product = await this.productModel
       .findOne(filter)
@@ -149,90 +269,6 @@ export class ProductsService {
       throw new NotFoundException('Product not found');
     }
     return product;
-  }
-
-  async update(id: string, dto: UpdateProductDto) {
-    if (dto.category) {
-      await this.ensureCategoryExists(dto.category);
-    }
-
-    const update: Record<string, unknown> = {};
-    if (dto.name !== undefined) {
-      update.name = dto.name.trim();
-      if (dto.slug === undefined) {
-        update.slug = slugify(dto.name);
-      }
-    }
-    if (dto.slug !== undefined) {
-      update.slug = slugify(dto.slug);
-    }
-    if (dto.description !== undefined) {
-      update.description = dto.description.trim();
-    }
-    if (dto.price !== undefined) {
-      update.price = dto.price;
-    }
-    if (dto.stock !== undefined) {
-      update.stock = dto.stock;
-    }
-    if (dto.images !== undefined) {
-      update.images = dto.images;
-    }
-    if (dto.isActive !== undefined) {
-      update.isActive = dto.isActive;
-    }
-    if (dto.category !== undefined) {
-      update.category = new Types.ObjectId(dto.category);
-    }
-
-    try {
-      const product = await this.productModel
-        .findByIdAndUpdate(id, update, { returnDocument: 'after' })
-        .populate('category', 'name slug')
-        .lean();
-      if (!product) {
-        throw new NotFoundException('Product not found');
-      }
-      return product;
-    } catch (error: unknown) {
-      if (isDuplicateKeyError(error)) {
-        throw new ConflictException('Product with this slug already exists');
-      }
-      throw error;
-    }
-  }
-
-  async softDelete(id: string) {
-    const product = await this.productModel
-      .findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' })
-      .lean();
-    if (!product) {
-      throw new NotFoundException('Product not found');
-    }
-    return { message: 'Product deactivated successfully', product };
-  }
-
-  async uploadImages(id: string, files: UploadedImageFile[]) {
-    if (!files || files.length === 0) {
-      throw new BadRequestException('At least one image file is required');
-    }
-
-    const product = await this.productModel.findById(id);
-    if (!product) {
-      throw new NotFoundException('Product not found');
-    }
-
-    const uploadedUrls = await Promise.all(
-      files.map((file) => this.storageService.uploadProductImage(id, file)),
-    );
-
-    product.images.push(...uploadedUrls);
-    await product.save();
-
-    return {
-      message: 'Images uploaded successfully',
-      images: product.images,
-    };
   }
 
   private async ensureCategoryExists(categoryId: string): Promise<void> {

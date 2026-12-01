@@ -1,4 +1,4 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import bcrypt from 'bcrypt';
@@ -8,9 +8,14 @@ import Stripe from 'stripe';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { configureApp } from '../src/app.setup.js';
 import { Role } from '../src/common/enums/role.enum.js';
 import { CouponType } from '../src/coupons/schemas/coupon.schema.js';
-import { Order, OrderDocument, OrderStatus } from '../src/orders/schemas/order.schema.js';
+import {
+  Order,
+  OrderDocument,
+  OrderStatus,
+} from '../src/orders/schemas/order.schema.js';
 import { User, UserDocument } from '../src/users/schemas/user.schema.js';
 
 describe('Ecommerce API (e2e)', () => {
@@ -37,13 +42,7 @@ describe('Ecommerce API (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication({ rawBody: true });
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-      }),
-    );
-    app.setGlobalPrefix('api/v1');
+    configureApp(app);
     await app.init();
 
     const userModel = app.get<Model<UserDocument>>(getModelToken(User.name));
@@ -63,6 +62,19 @@ describe('Ecommerce API (e2e)', () => {
     if (mongod) {
       await mongod.stop();
     }
+  });
+
+  describe('Swagger & Security Headers', () => {
+    it('serves Swagger UI and sets Helmet headers without breaking CSP', async () => {
+      const docsRes = await request(app.getHttpServer())
+        .get('/api/docs')
+        .expect(200);
+      expect(docsRes.headers['x-content-type-options']).toBe('nosniff');
+      expect(docsRes.headers['content-security-policy']).toContain(
+        "'unsafe-inline'",
+      );
+      expect(docsRes.text).toContain('Swagger UI');
+    });
   });
 
   describe('Auth & Users', () => {
@@ -142,7 +154,7 @@ describe('Ecommerce API (e2e)', () => {
     });
   });
 
-  describe('Catalog, Cart, Coupons, Orders, and Reviews', () => {
+  describe('Catalog, Cart, Coupons, Orders, Webhooks, and Reviews', () => {
     it('lets admin create categories and products, and public query them', async () => {
       const catRes = await request(app.getHttpServer())
         .post('/api/v1/categories')
@@ -217,7 +229,6 @@ describe('Ecommerce API (e2e)', () => {
       expect(checkoutRes.body.total).toBe(16000);
       expect(checkoutRes.body.items[0].price).toBe(10000);
 
-      // Verify stock decremented from 5 to 3 and cart cleared
       const prodAfter = await request(app.getHttpServer())
         .get(`/api/v1/products/${productId}`)
         .expect(200);
@@ -229,7 +240,6 @@ describe('Ecommerce API (e2e)', () => {
         .expect(200);
       expect(emptyCart.body.items).toHaveLength(0);
 
-      // Even if admin updates product price, order snapshot remains 10000
       await request(app.getHttpServer())
         .patch(`/api/v1/products/${productId}`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -256,7 +266,7 @@ describe('Ecommerce API (e2e)', () => {
       expect(prodAfter.body.stock).toBe(5);
     });
 
-    it('processes Stripe webhook and transitions order status', async () => {
+    it('handles Stripe payment_failed and succeeded webhooks and transitions order status', async () => {
       await request(app.getHttpServer())
         .post('/api/v1/cart/items')
         .set('Authorization', `Bearer ${customerToken}`)
@@ -285,8 +295,40 @@ describe('Ecommerce API (e2e)', () => {
       );
 
       const stripe = new Stripe('sk_test_dummy_e2e_key');
-      const payload = JSON.stringify({
-        id: 'evt_test_e2e_1',
+
+      const failedPayload = JSON.stringify({
+        id: 'evt_test_e2e_fail',
+        object: 'event',
+        type: 'payment_intent.payment_failed',
+        data: {
+          object: {
+            id: 'pi_test_e2e_123',
+            object: 'payment_intent',
+            last_payment_error: { message: 'Your card was declined.' },
+          },
+        },
+      });
+      const failedSig = stripe.webhooks.generateTestHeaderString({
+        payload: failedPayload,
+        secret: 'whsec_test_dummy_e2e_secret',
+      });
+
+      await request(app.getHttpServer())
+        .post('/api/v1/payments/webhook')
+        .set('stripe-signature', failedSig)
+        .set('Content-Type', 'application/json')
+        .send(failedPayload)
+        .expect(200);
+
+      const afterFail = await request(app.getHttpServer())
+        .get(`/api/v1/orders/${secondOrderId}`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(afterFail.body.status).toBe(OrderStatus.Pending);
+      expect(afterFail.body.lastPaymentError).toBe('Your card was declined.');
+
+      const succeededPayload = JSON.stringify({
+        id: 'evt_test_e2e_success',
         object: 'event',
         type: 'payment_intent.succeeded',
         data: {
@@ -296,16 +338,16 @@ describe('Ecommerce API (e2e)', () => {
           },
         },
       });
-      const signature = stripe.webhooks.generateTestHeaderString({
-        payload,
+      const succeededSig = stripe.webhooks.generateTestHeaderString({
+        payload: succeededPayload,
         secret: 'whsec_test_dummy_e2e_secret',
       });
 
       await request(app.getHttpServer())
         .post('/api/v1/payments/webhook')
-        .set('stripe-signature', signature)
+        .set('stripe-signature', succeededSig)
         .set('Content-Type', 'application/json')
-        .send(payload)
+        .send(succeededPayload)
         .expect(200);
 
       const paidOrder = await request(app.getHttpServer())
@@ -314,13 +356,11 @@ describe('Ecommerce API (e2e)', () => {
         .expect(200);
       expect(paidOrder.body.status).toBe(OrderStatus.Paid);
 
-      // Customer cannot cancel an already paid order
       await request(app.getHttpServer())
         .patch(`/api/v1/orders/${secondOrderId}/cancel`)
         .set('Authorization', `Bearer ${customerToken}`)
         .expect(400);
 
-      // Admin can ship paid order
       const shippedRes = await request(app.getHttpServer())
         .patch(`/api/v1/orders/${secondOrderId}/status`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -343,16 +383,32 @@ describe('Ecommerce API (e2e)', () => {
       expect(prodAfter.body.reviewCount).toBe(1);
     });
 
-    it('soft-deletes product via DELETE /products/:id', async () => {
+    it('soft-deletes product and hides inactive products from public routes', async () => {
       await request(app.getHttpServer())
         .delete(`/api/v1/products/${productId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
 
-      const listRes = await request(app.getHttpServer())
-        .get('/api/v1/products')
+      const publicList = await request(app.getHttpServer())
+        .get('/api/v1/products?isActive=false')
         .expect(200);
-      expect(listRes.body.data).toHaveLength(0);
+      expect(publicList.body.data).toHaveLength(0);
+
+      await request(app.getHttpServer())
+        .get(`/api/v1/products/${productId}`)
+        .expect(404);
+
+      const adminList = await request(app.getHttpServer())
+        .get('/api/v1/products/admin?isActive=false')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(adminList.body.data).toHaveLength(1);
+      expect(adminList.body.data[0].isActive).toBe(false);
+
+      await request(app.getHttpServer())
+        .get(`/api/v1/products/admin/${productId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
     });
   });
 });

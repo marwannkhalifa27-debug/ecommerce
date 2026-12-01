@@ -7,7 +7,13 @@ export class User {
   @Prop({ required: true, unique: true, trim: true, lowercase: true })
   email: string;
 
-  @Prop({ required: true, select: false, trim: true, minlength: 8, maxlength: 100 })
+  @Prop({
+    required: true,
+    select: false,
+    trim: true,
+    minlength: 8,
+    maxlength: 100,
+  })
   password: string;
 
   @Prop({ required: true, trim: true, minlength: 2, maxlength: 50 })

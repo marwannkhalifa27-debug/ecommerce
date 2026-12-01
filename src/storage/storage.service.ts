@@ -1,8 +1,15 @@
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
+
+export const S3_CLIENT = Symbol('S3_CLIENT');
 
 export interface UploadedImageFile {
   originalname: string;
@@ -12,24 +19,17 @@ export interface UploadedImageFile {
 
 @Injectable()
 export class StorageService {
-  private readonly s3Client: S3Client | null = null;
   private readonly bucket: string | undefined;
   private readonly region: string | undefined;
   private readonly publicUrlBase: string | undefined;
 
-  constructor(private readonly config: ConfigService) {
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() @Inject(S3_CLIENT) private readonly s3Client: S3Client | null,
+  ) {
     this.region = this.config.get<string>('AWS_REGION');
     this.bucket = this.config.get<string>('AWS_S3_BUCKET');
     this.publicUrlBase = this.config.get<string>('AWS_S3_PUBLIC_URL');
-    const accessKeyId = this.config.get<string>('AWS_ACCESS_KEY_ID');
-    const secretAccessKey = this.config.get<string>('AWS_SECRET_ACCESS_KEY');
-
-    if (this.region && this.bucket && accessKeyId && secretAccessKey) {
-      this.s3Client = new S3Client({
-        region: this.region,
-        credentials: { accessKeyId, secretAccessKey },
-      });
-    }
   }
 
   isConfigured(): boolean {

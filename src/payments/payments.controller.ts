@@ -33,7 +33,9 @@ export class PaymentsController {
   @Public()
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Stripe webhook endpoint (marks orders paid)' })
+  @ApiOperation({
+    summary: 'Stripe webhook endpoint (handles succeeded, payment_failed, canceled)',
+  })
   handleWebhook(
     @Headers('stripe-signature') signature: string | undefined,
     @Req() req: RawBodyRequest<Request>,

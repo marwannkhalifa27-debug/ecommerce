@@ -4,21 +4,22 @@ Production-ready RESTful Ecommerce API built with **NestJS**, **MongoDB (Mongoos
 
 ## Features
 
-- **Authentication & RBAC**: JWT bearer authentication (`AuthGuard`), role-based authorization (`RolesGuard`: `customer` / `admin`), `@Public()` opt-out, bcrypt password hashing, and auth route rate limiting (`@nestjs/throttler`).
+- **Authentication & RBAC**: JWT bearer authentication (`AuthGuard`), role-based authorization (`RolesGuard`: `customer` / `admin`), `@Public()` opt-out, bcrypt password hashing, startup environment validation (`validateEnv`), and auth route rate limiting (`@nestjs/throttler`).
 - **Users**: Self profile (`GET /users/me`, `PATCH /users/me`) and admin user management (`GET /users`, `GET /users/:id`, `PATCH /users/:id/role`).
 - **Catalog**:
-  - **Categories**: Public read by ID or slug, admin CRUD.
-  - **Products**: Integer-cent pricing, pagination, filtering (`category`, `minPrice`, `maxPrice`, `inStock`, `isActive`), text search, sorting, soft-delete (`isActive: false`), and S3 multi-image uploads.
+  - **Categories**: Public read by ID or slug, admin CRUD (blocks deletion when products reference the category).
+  - **Products**: Integer-cent pricing, pagination, filtering (`category`, `minPrice`, `maxPrice`, `inStock`), case-insensitive search, sorting, soft-delete (`isActive: false`), dedicated admin endpoints (`GET /products/admin`, `GET /products/admin/:idOrSlug`) so inactive products are never exposed publicly, and S3 multi-image uploads.
 - **Shopping Cart**: One cart per user with live stock & `isActive` validation on every change, subtotal calculation, item add/update/remove, and clear.
 - **Orders & Checkout**:
   - Snapshots item name and unit price at purchase time.
-  - Atomic conditional stock decrement (`stock >= qty`) with automatic rollback on failure to prevent overselling without requiring a MongoDB replica set.
+  - Atomic conditional stock decrement (`stock >= qty`) with automatic stock and coupon rollback on checkout failure.
+  - Scheduled job (`@nestjs/schedule`) cancels unpaid `pending` orders older than `PENDING_ORDER_TTL_MINUTES` (default 30) and restores stock + coupon usage.
   - Customer order history & pending order cancellation (with stock and coupon restoration).
-  - Admin order listing and validated status transitions (`pending -> paid -> shipped -> delivered` / `cancelled`).
+  - Admin order listing and validated status transitions (`pending -> paid -> shipped -> delivered` / `cancelled`). Note: cancelling a previously paid order restores inventory without issuing an automatic Stripe refund.
 - **Coupons**: Percentage and fixed-amount discount codes with minimum order, expiration, and atomic usage limits.
 - **Reviews & Ratings**: One review per user per product, automatic `averageRating` and `reviewCount` aggregation on products.
-- **Payments**: Stripe test-mode `PaymentIntent` creation and signature-verified webhook (`POST /api/v1/payments/webhook`).
-- **Production Polish**: Helmet security headers, CORS, global Mongoose validation/cast exception filter, Swagger UI, seed script, and Vitest unit + E2E tests.
+- **Payments**: Stripe test-mode `PaymentIntent` creation and signature-verified webhook (`POST /api/v1/payments/webhook` handling `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`).
+- **Production Polish**: Helmet security headers (CSP configured for Swagger UI), CORS, global Mongoose validation/cast exception filter, shared `configureApp()` setup, Swagger UI, seed script, and Vitest unit + E2E tests.
 
 ## Getting Started
 
@@ -36,12 +37,14 @@ Copy `.env.example` to `.env` and fill in your values:
 cp .env.example .env
 ```
 
-Required variables:
-- `PORT` (default `3000`)
+Required variables (validated on startup):
 - `MONGO_URI` (e.g. `mongodb://localhost:27017/ecommerce`)
-- `JWT_SECRET`
+- `JWT_SECRET` (minimum 8 characters)
 
 Optional variables:
+- `PORT` (default `3000`)
+- `JWT_EXPIRES_IN` (default `1h`)
+- `PENDING_ORDER_TTL_MINUTES` (default `30`)
 - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (for Stripe payments & webhook)
 - `AWS_REGION`, `AWS_S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_PUBLIC_URL` (for S3 product image uploads)
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (for `npm run seed`)
@@ -89,8 +92,8 @@ npm run build
 | Users (Admin) | `GET /users`, `GET /users/:id`, `PATCH /users/:id/role` | Admin |
 | Categories | `GET /categories`, `GET /categories/:idOrSlug` | Public |
 | Categories (Admin) | `POST/PATCH/DELETE /categories` | Admin |
-| Products | `GET /products`, `GET /products/:idOrSlug` | Public |
-| Products (Admin) | `POST/PATCH/DELETE /products`, `POST /products/:id/images` | Admin |
+| Products | `GET /products`, `GET /products/:idOrSlug` | Public (active only) |
+| Products (Admin) | `GET /products/admin`, `GET /products/admin/:idOrSlug`, `POST/PATCH/DELETE /products`, `POST /products/:id/images` | Admin |
 | Cart | `GET /cart`, `POST /cart/items`, `PATCH/DELETE /cart/items/:productId`, `DELETE /cart` | Authenticated |
 | Orders | `POST /orders/checkout`, `GET /orders/my`, `GET /orders/:id`, `PATCH /orders/:id/cancel` | Authenticated |
 | Orders (Admin) | `GET /orders`, `PATCH /orders/:id/status` | Admin |

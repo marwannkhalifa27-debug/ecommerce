@@ -95,9 +95,14 @@ export class Order {
   @Prop({ trim: true, index: true })
   paymentIntentId?: string;
 
+  @Prop({ trim: true })
+  lastPaymentError?: string;
+
   @Prop()
   paidAt?: Date;
 }
 
 export type OrderDocument = HydratedDocument<Order>;
 export const OrderSchema = SchemaFactory.createForClass(Order);
+
+OrderSchema.index({ status: 1, createdAt: 1 });

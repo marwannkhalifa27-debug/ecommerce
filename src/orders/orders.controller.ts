@@ -60,7 +60,9 @@ export class OrdersController {
   }
 
   @Patch(':id/cancel')
-  @ApiOperation({ summary: 'Cancel own pending order and restore product stock' })
+  @ApiOperation({
+    summary: 'Cancel own pending order and restore product stock',
+  })
   cancelOrder(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser('sub') userId: string,

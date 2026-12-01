@@ -6,9 +6,9 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '../common/enums/role.enum.js';
-import { ROLES_KEY } from './decorators/roles.decorator.js';
-import { IS_PUBLIC_KEY } from './decorators/public.decorator.js';
 import type { AuthUser } from './decorators/current-user.decorator.js';
+import { IS_PUBLIC_KEY } from './decorators/public.decorator.js';
+import { ROLES_KEY } from './decorators/roles.decorator.js';
 
 @Injectable()
 export class RolesGuard implements CanActivate {

@@ -25,7 +25,10 @@ import { Role } from '../common/enums/role.enum.js';
 import { ParseObjectIdPipe } from '../common/pipes/parse-object-id.pipe.js';
 import type { UploadedImageFile } from '../storage/storage.service.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
-import { ProductQueryDto } from './dto/product-query.dto.js';
+import {
+  AdminProductQueryDto,
+  ProductQueryDto,
+} from './dto/product-query.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { ProductsService } from './products.service.js';
 
@@ -43,17 +46,37 @@ export class ProductsController {
   @Public()
   @Get()
   @ApiOperation({
-    summary: 'List products with pagination, filtering, search, and sort (public)',
+    summary: 'List active products with pagination, filtering, search, and sort (public)',
   })
-  findAll(@Query() query: ProductQueryDto) {
-    return this.productsService.findAll(query);
+  findAllPublic(@Query() query: ProductQueryDto) {
+    return this.productsService.findAllPublic(query);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.Admin)
+  @Get('admin')
+  @ApiOperation({
+    summary: 'List all products including inactive ones (admin only)',
+  })
+  findAllAdmin(@Query() query: AdminProductQueryDto) {
+    return this.productsService.findAllAdmin(query);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.Admin)
+  @Get('admin/:idOrSlug')
+  @ApiOperation({
+    summary: 'Get any product by ID or slug including inactive (admin only)',
+  })
+  findOneAdmin(@Param('idOrSlug') idOrSlug: string) {
+    return this.productsService.findOneAdmin(idOrSlug);
   }
 
   @Public()
   @Get(':idOrSlug')
-  @ApiOperation({ summary: 'Get product by ID or slug (public)' })
-  findOne(@Param('idOrSlug') idOrSlug: string) {
-    return this.productsService.findOne(idOrSlug);
+  @ApiOperation({ summary: 'Get active product by ID or slug (public)' })
+  findOnePublic(@Param('idOrSlug') idOrSlug: string) {
+    return this.productsService.findOnePublic(idOrSlug);
   }
 
   @ApiBearerAuth()

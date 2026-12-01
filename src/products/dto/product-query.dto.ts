@@ -57,14 +57,6 @@ export class ProductQueryDto extends PaginationQueryDto {
   @IsBoolean()
   inStock?: boolean;
 
-  @ApiPropertyOptional({
-    description: 'Filter by active status (defaults to true for public catalog)',
-  })
-  @IsOptional()
-  @Transform(toBoolean)
-  @IsBoolean()
-  isActive?: boolean;
-
   @ApiPropertyOptional({ description: 'Search name and description' })
   @IsOptional()
   @IsString()
@@ -77,4 +69,14 @@ export class ProductQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(PRODUCT_SORT_OPTIONS)
   sort: ProductSortOption = '-createdAt';
+}
+
+export class AdminProductQueryDto extends ProductQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter by active status (omit to include both active and inactive)',
+  })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  isActive?: boolean;
 }

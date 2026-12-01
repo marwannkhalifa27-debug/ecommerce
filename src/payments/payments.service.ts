@@ -1,8 +1,11 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -16,21 +19,20 @@ import {
   OrderStatus,
 } from '../orders/schemas/order.schema.js';
 
+export const STRIPE_CLIENT = Symbol('STRIPE_CLIENT');
+
 @Injectable()
 export class PaymentsService {
-  private readonly stripe: Stripe | null = null;
+  private readonly logger = new Logger(PaymentsService.name);
   private readonly webhookSecret: string | undefined;
 
   constructor(
     private readonly config: ConfigService,
     private readonly ordersService: OrdersService,
     @InjectModel(Order.name) private readonly orderModel: Model<OrderDocument>,
+    @Optional() @Inject(STRIPE_CLIENT) private readonly stripe: Stripe | null,
   ) {
-    const secretKey = this.config.get<string>('STRIPE_SECRET_KEY');
     this.webhookSecret = this.config.get<string>('STRIPE_WEBHOOK_SECRET');
-    if (secretKey) {
-      this.stripe = new Stripe(secretKey);
-    }
   }
 
   async createPaymentIntent(userId: string, orderId: string) {
@@ -104,9 +106,29 @@ export class PaymentsService {
       throw new BadRequestException(`Webhook Error: ${message}`);
     }
 
-    if (event.type === 'payment_intent.succeeded') {
-      const paymentIntent = event.data.object as Stripe.PaymentIntent;
-      await this.ordersService.markPaidByPaymentIntent(paymentIntent.id);
+    switch (event.type) {
+      case 'payment_intent.succeeded': {
+        const paymentIntent = event.data.object as Stripe.PaymentIntent;
+        await this.ordersService.markPaidByPaymentIntent(paymentIntent.id);
+        break;
+      }
+      case 'payment_intent.payment_failed': {
+        const paymentIntent = event.data.object as Stripe.PaymentIntent;
+        const reason =
+          paymentIntent.last_payment_error?.message ?? 'Payment failed';
+        this.logger.warn(
+          `Stripe payment_intent.payment_failed for ${paymentIntent.id}: ${reason}`,
+        );
+        await this.ordersService.recordPaymentFailure(paymentIntent.id, reason);
+        break;
+      }
+      case 'payment_intent.canceled': {
+        const paymentIntent = event.data.object as Stripe.PaymentIntent;
+        await this.ordersService.cancelByPaymentIntent(paymentIntent.id);
+        break;
+      }
+      default:
+        break;
     }
 
     return { received: true };

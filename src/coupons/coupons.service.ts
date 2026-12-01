@@ -84,27 +84,15 @@ export class CouponsService {
     }
 
     const update: Record<string, unknown> = {};
-    if (dto.code !== undefined) {
-      update.code = dto.code.trim().toUpperCase();
-    }
-    if (dto.type !== undefined) {
-      update.type = dto.type;
-    }
-    if (dto.value !== undefined) {
-      update.value = dto.value;
-    }
+    if (dto.code !== undefined) update.code = dto.code.trim().toUpperCase();
+    if (dto.type !== undefined) update.type = dto.type;
+    if (dto.value !== undefined) update.value = dto.value;
     if (dto.minOrderAmount !== undefined) {
       update.minOrderAmount = dto.minOrderAmount;
     }
-    if (dto.maxUses !== undefined) {
-      update.maxUses = dto.maxUses;
-    }
-    if (dto.isActive !== undefined) {
-      update.isActive = dto.isActive;
-    }
-    if (dto.expiresAt !== undefined) {
-      update.expiresAt = new Date(dto.expiresAt);
-    }
+    if (dto.maxUses !== undefined) update.maxUses = dto.maxUses;
+    if (dto.isActive !== undefined) update.isActive = dto.isActive;
+    if (dto.expiresAt !== undefined) update.expiresAt = new Date(dto.expiresAt);
 
     try {
       const coupon = await this.couponModel

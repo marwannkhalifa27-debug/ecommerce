@@ -50,8 +50,8 @@ describe('CouponsService (unit)', () => {
       isActive: true,
     });
 
-    await expect(service.validateAndCalculate('OLD', 5000)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      service.validateAndCalculate('OLD', 5000),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

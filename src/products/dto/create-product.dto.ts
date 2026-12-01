@@ -13,7 +13,11 @@ import {
 } from 'class-validator';
 
 export class CreateProductDto {
-  @ApiProperty({ example: 'Wireless Mechanical Keyboard', minLength: 2, maxLength: 150 })
+  @ApiProperty({
+    example: 'Wireless Mechanical Keyboard',
+    minLength: 2,
+    maxLength: 150,
+  })
   @IsString()
   @MinLength(2)
   @MaxLength(150)

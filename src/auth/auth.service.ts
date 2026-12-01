@@ -3,12 +3,12 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
+import { InjectModel } from '@nestjs/mongoose';
 import bcrypt from 'bcrypt';
 import { Model } from 'mongoose';
-import { isDuplicateKeyError } from '../common/filters/mongo-exception.filter.js';
 import { Role } from '../common/enums/role.enum.js';
+import { isDuplicateKeyError } from '../common/filters/mongo-exception.filter.js';
 import { User, UserDocument } from '../users/schemas/user.schema.js';
 import { CreateAuthDto, LoginDto } from './dto/create-auth.dto.js';
 

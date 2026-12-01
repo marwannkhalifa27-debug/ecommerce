@@ -78,7 +78,7 @@ async function seed() {
       const doc = await categoryModel.findOneAndUpdate(
         { slug: cat.slug },
         { $setOnInsert: cat },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       );
       categoryMap.set(cat.slug, doc);
     }
@@ -142,7 +142,7 @@ async function seed() {
             isActive: true,
           },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       );
     }
 
@@ -157,7 +157,7 @@ async function seed() {
           isActive: true,
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
 
     console.log('Seed completed successfully');
